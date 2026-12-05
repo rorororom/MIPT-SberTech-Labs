@@ -1,0 +1,59 @@
+pipeline {
+    agent any
+    options {
+        skipDefaultCheckout()
+        disableConcurrentBuilds()
+        timeout(time: 15, unit: 'MINUTES')
+    }
+    parameters {
+        string(name: 'RELEASE', description: 'Git SHA и номер сборки через дефис')
+        string(name: 'SHA256', description: 'Контрольная сумма app.pyz из сборки')
+    }
+    environment {
+        NEXUS_REPO = "${env.NEXUS_URL ?: 'http://nexus:8081'}/repository/lab5"
+    }
+    stages {
+        stage('Checkout deployment code') {
+            steps {
+                script {
+                    if (!(params.RELEASE ==~ /[0-9a-f]{40}-[1-9][0-9]*/) ||
+                        !(params.SHA256 ==~ /[0-9a-f]{64}/)) {
+                        error('Нужны RELEASE и SHA256 из hw5-build')
+                    }
+                    env.RELEASE_ID = params.RELEASE
+                    env.EXPECTED_SHA256 = params.SHA256
+                }
+                deleteDir()
+                checkout scm
+                sh 'git checkout --detach "${RELEASE_ID%-*}"'
+            }
+        }
+        stage('Download from Nexus') {
+            environment {
+                NEXUS_AUTH = credentials('nexus_cred')
+            }
+            steps {
+                sh '''
+                    set +x
+                    curl -fsS -u "$NEXUS_AUTH" -o app.pyz "$NEXUS_REPO/$RELEASE_ID/app.pyz"
+                    echo "$EXPECTED_SHA256  app.pyz" | sha256sum --check
+                '''
+            }
+        }
+        stage('Deploy with Ansible') {
+            environment {
+                DEPLOY_KEY = credentials('deploy_ssh')
+                KNOWN_HOSTS = credentials('deploy_known_hosts')
+                ANSIBLE_HOST_KEY_CHECKING = 'True'
+            }
+            steps {
+                sh '''
+                    set +x
+                    cd HW-5/ansible
+                    ansible-playbook -i inventory.ini deploy.yml -u "$DEPLOY_KEY_USR" --private-key "$DEPLOY_KEY" \
+                        --ssh-common-args="-o StrictHostKeyChecking=yes -o UserKnownHostsFile='$KNOWN_HOSTS'"
+                '''
+            }
+        }
+    }
+}

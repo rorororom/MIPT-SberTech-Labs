@@ -1,0 +1,42 @@
+---
+- name: Запустить архив из Nexus
+  hosts: app
+  tasks:
+    - name: Создать каталоги приложения и службы пользователя
+      ansible.builtin.file:
+        path: "{{ ansible_facts.user_dir }}/{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - .local/share/lab5
+        - .config/systemd/user
+
+    - name: Установить скачанный архив
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../app.pyz"
+        dest: "{{ ansible_facts.user_dir }}/.local/share/lab5/app.pyz"
+        mode: "0644"
+
+    - name: Установить службу
+      ansible.builtin.copy:
+        src: lab5.service
+        dest: "{{ ansible_facts.user_dir }}/.config/systemd/user/lab5.service"
+        mode: "0644"
+
+    - name: Запустить эту сборку
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.user_uid }}"
+      ansible.builtin.systemd_service:
+        name: lab5.service
+        scope: user
+        daemon_reload: true
+        enabled: true
+        state: restarted
+
+    - name: Проверить HTTP-ответ приложения
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8080/health
+      register: health
+      until: health.status == 200 and (health.json.status | default('')) == 'UP'
+      retries: 10
+      delay: 1

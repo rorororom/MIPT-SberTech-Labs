@@ -1,0 +1,10 @@
+[Unit]
+Description=HW-5 HTTP application
+
+[Service]
+ExecStart=/usr/bin/python3 %h/.local/share/lab5/app.pyz
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

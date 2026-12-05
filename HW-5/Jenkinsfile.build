@@ -1,0 +1,79 @@
+pipeline {
+    agent any
+    options {
+        skipDefaultCheckout()
+        skipStagesAfterUnstable()
+        disableConcurrentBuilds()
+        timeout(time: 30, unit: 'MINUTES')
+    }
+    environment {
+        NEXUS_REPO = "${env.NEXUS_URL ?: 'http://nexus:8081'}/repository/lab5"
+        SONAR_HOST_URL = "${env.SONAR_URL ?: 'http://sonarqube:9000'}"
+    }
+    stages {
+        stage('Checkout') {
+            steps {
+                deleteDir()
+                script {
+                    def revision = checkout(scm).GIT_COMMIT
+                    env.RELEASE = "${revision}-${env.BUILD_NUMBER}"
+                }
+            }
+        }
+        stage('Build') {
+            steps {
+                dir('HW-5') {
+                    sh '''
+                        python3 -m venv .venv
+                        .venv/bin/pip install -r requirements-ci.txt
+                        mkdir -p dist reports
+                        python3 -m zipapp app -m "main:main" -o dist/app.pyz
+                    '''
+                }
+            }
+        }
+        stage('Unit tests') {
+            steps {
+                dir('HW-5') {
+                    sh '''.venv/bin/python -m pytest -q tests --alluredir=reports/allure \
+                        --cov=app --cov-report=xml:reports/coverage.xml'''
+                }
+            }
+            post {
+                always {
+                    allure commandline: 'allure2', results: [[path: 'HW-5/reports/allure']]
+                }
+            }
+        }
+        stage('SonarQube') {
+            environment {
+                SONAR_TOKEN = credentials('sonar_token')
+            }
+            steps {
+                dir('HW-5') { sh '.venv/bin/pysonar' }
+            }
+        }
+        stage('Publish to Nexus') {
+            environment {
+                NEXUS_AUTH = credentials('nexus_cred')
+            }
+            steps {
+                sh '''
+                    set +x
+                    curl -fsS -u "$NEXUS_AUTH" -T HW-5/dist/app.pyz "$NEXUS_REPO/$RELEASE/app.pyz"
+                '''
+            }
+        }
+        stage('Trigger deploy') {
+            steps {
+                script {
+                    def checksum = sh(script: 'sha256sum HW-5/dist/app.pyz', returnStdout: true).tokenize()[0]
+                    build job: 'hw5-deploy', wait: false, parameters: [
+                        string(name: 'RELEASE', value: env.RELEASE),
+                        string(name: 'SHA256', value: checksum)
+                    ]
+                }
+            }
+        }
+    }
+}
