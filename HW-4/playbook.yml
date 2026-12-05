@@ -1,0 +1,45 @@
+---
+- name: разворачивание приложения в кубере
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    profile: lab4
+    app_image: "lab2-app:1.0.0"
+  tasks:
+    - name: провекра состояния
+      command: minikube -p {{ profile }} status
+      register: cluster
+      changed_when: false
+      failed_when: false
+
+    - name: запусек кластера
+      command: >-
+        minikube start -p {{ profile }} --driver=docker --cpus=2 --memory=3072
+        --keep-context --interactive=false
+      when: cluster.rc != 0
+
+    - name: проверка образов
+      command: minikube -p {{ profile }} image ls
+      register: images
+      changed_when: false
+
+    - name: сборка образа
+      command:
+        cmd: minikube -p {{ profile }} image build -t {{ app_image }} .
+        chdir: "{{ playbook_dir }}"
+      when:
+        - app_image not in images.stdout_lines
+        - ('docker.io/library/' ~ app_image) not in images.stdout_lines
+
+    - name: манифесты
+      command:
+        cmd: kubectl --context {{ profile }} apply -f -
+        stdin: "{{ lookup('template', 'k8s/application.yaml.j2') }}"
+      register: applied
+      changed_when: "' created' in applied.stdout or ' configured' in applied.stdout"
+
+    - name: готовность
+      command: >-
+        kubectl --context {{ profile }} -n lab4 rollout status deployment/lab2-app --timeout=120s
+      changed_when: false
